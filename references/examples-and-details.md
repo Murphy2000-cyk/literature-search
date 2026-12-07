@@ -177,9 +177,13 @@ Abstract: xxx
 
 ## API Key 申请
 
+> **v2.2.1 起默认数据源是 OpenAlex，S2 的 key 只在 `--source s2` 时才需要。**
+> OpenAlex 不用注册也能用（无 key 每天 $0.10 免费额度），申请免费 key 只是把额度提到 $1.00/天。
+> 见 `INSTALL.md` 第三节。
+
 1. 打开 https://www.semanticscholar.org/product/api#api-key-form
 2. 填写表单，Key 秒批发送到邮箱
-3. 格式：`s2k-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`
+3. 格式：`s2k-` 前缀 + 40 位字符（这里不写示例串，避免被密钥扫描器误报）
 4. 设置环境变量：`setx SEMANTIC_SCHOLAR_API_KEY "你的Key"`
 
 ## 速率限制
