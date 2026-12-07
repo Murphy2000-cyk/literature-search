@@ -85,41 +85,10 @@ def resolve_save_dir(save_dir: Optional[str]) -> str:
         return fallback
 
 
-@dataclass
-class PaperInfo:
-    """论文信息（对应「数据种类清单」的七类数据）"""
-    paper_id: str
-    title: str
-    authors: List[str]
-    year: int
-    venue: str
-    citation_count: int
-    abstract: str
-    doi: str
-    pdf_url: str
-    is_conference: bool = False
-    is_journal: bool = False
-    is_preprint: bool = False
-    quartile: str = ""
-    relevance_score: float = 0.0
-    # 公开发表时间：优先 S2 的 publicationDate（YYYY-MM-DD），缺失则空
-    publication_date: str = ""
-    # 刊名取自哪个字段，便于事后核查回退链走到了哪一级
-    venue_source: str = ""
-    # ISSN 只取自 publicationVenue.issn，不向任何外部途径反查
-    issn: str = ""
-    # 关键词由 OpenAlex 在排序前补齐，S2 不提供此字段
-    keywords: str = ""
-    # 分区判定依据（jcr / xr）与状态
-    zone_basis: str = ""
-    zone_status: str = ""
-    # 摘要来源：S2 / OpenAlex / Elsevier / PubMed / 空
-    abstract_source: str = ""
-    # 是否命中记录合规规则：撤稿 / 版面元素 / 记录可疑
-    is_retracted: bool = False
-    is_layout_record: bool = False
-    is_suspicious: bool = False
-    record_reasons: str = ""
+# `PaperInfo` 已迁到数据源中立的 `paper_model.py`（v2.2.1）。
+# 这里 re-export，是为了让 `from semantic_scholar_search import PaperInfo`
+# 这类旧调用（relevance_scorer / paper_table / paper_details）一行都不用改。
+from paper_model import PaperInfo  # noqa: E402,F401  (re-export)
 
 
 class ApiUnavailableError(RuntimeError):
@@ -1004,6 +973,11 @@ class SemanticScholarSearcher:
             is_layout_record=bool(cls.get("is_layout_record")),
             is_suspicious=bool(cls.get("is_suspicious")),
             record_reasons=";".join(cls.get("reasons") or []),
+            # S2 没有受控词表，原始类型留空；走刊名正则与 publicationTypes。
+            # record_type 这个字段是给 openalex_search 用的，S2 侧刻意为空，
+            # 以免把 "Conference" 这种粗粒度字符串伪装成受控词表值。
+            record_type="",
+            source="semantic_scholar",
         )
 
     def get_stats(self) -> Dict:

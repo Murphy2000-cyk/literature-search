@@ -79,6 +79,8 @@ PREFERRED = [
     ("疑似会议", "suspected_conference", False),
     ("是否预印本", "is_preprint", False),
     ("是否撤稿", "is_retracted", False),
+    ("记录类型", "record_type", False),
+    ("数据源", "source", False),
     ("版面元素", "is_layout_record", False),
     ("记录可疑", "is_suspicious", False),
     ("记录说明", "record_reasons", False),

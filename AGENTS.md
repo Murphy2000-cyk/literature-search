@@ -25,6 +25,41 @@
 
 编排入口：`search_pipeline.run()`。附属产物：`筛选过程记录.md`、`筛选淘汰记录.xlsx`。
 
+### 0.1.5 数据源：OpenAlex 主，S2 备（v2.2.1）
+
+`run(source=...)` / CLI `--source`，默认 `openalex`。
+
+| | OpenAlex（默认） | Semantic Scholar（备） |
+|---|---|---|
+| 实现 | `openalex_search.OpenAlexSearcher` | `semantic_scholar_search.SemanticScholarSearcher` |
+| 限速 | 无 key 10 次/秒、免费 key 30 次/秒 | 1 次/秒，高峰期进一步压制 |
+| 布尔语法 | 支持 `AND`/`OR`/`NOT`、`"短语"` | 不支持 |
+| 关键词 | 随记录自带 | 无此字段（400） |
+| 类型 | 26 种受控词表 | `publicationTypes` 字符串 |
+| 计费 | 搜索一页 $0.001；无 key $0.10/天（同 IP 共享）、免费 key $1/天 | 免费 |
+| 无 key 可用 | **是**（官方一等模式） | 否（本 skill 禁止匿名） |
+
+两个检索器**公开接口同构**（`search_paginated` / `collected_partial` / `search_report` /
+`save_search_report` / `raw_sink` / `diagnostics` / `partial_papers`），
+所以 `stage_search()` 不需要分支。新增数据源时照这套接口实现即可。
+
+**为什么换**（2026-12-07 实测，同一查询、同样每轮 100 篇）：
+
+| 指标 | OpenAlex | S2 |
+|---|---|---|
+| 取回 | **100** | 10 |
+| 关键词覆盖 | 100/100 | 0/10 |
+| 摘要覆盖 | 96/100 | 6/10 |
+| 过 JCR 1 区剩余 | **21** | 3 |
+
+**为什么保留 S2**：收录范围与排序算法不同，跑第二遍能发现漏检。换源必须写进汇报。
+
+**类型过滤一律在第 4 环节本地做**，不向 OpenAlex 提服务端类型条件 ——
+服务端先筛会让「淘汰记录」凭空少一批行，事后无法核对。
+
+**额度换算**：一次完整调研 4 轮 × 3 页 = 12 页 ≈ $0.012，即无 key 一天约 8 次。
+额度类 429（body 含 budget/credit）**不重试**，按 UTC 零点重置。
+
 ### 0.2 数据种类清单（七类）
 
 | # | 数据 | 字段 | 来源 |
@@ -152,8 +187,10 @@ Phase 2 允许用户**直接报论文标题**，用 `find_paper_id_by_title()` �
 
 | 文件 | 职责 |
 |---|---|
-| `semantic_scholar_search.py` | 检索与筛选：分页、合并去重、失败重试与上报、检索完整性报告；含 S2 SDK 封装 |
 | `search_pipeline.py` | **六环节编排入口**：检索 → 去重 → 近 N 年 → 记录合规 → 期刊等级 → 排序（内存生命周期见 §3.6） |
+| `openalex_search.py` | **默认数据源**：OpenAlex 检索、字段映射、摘要倒排索引还原、完整性报告（含页数与估算费用） |
+| `paper_model.py` | `PaperInfo` 数据模型，数据源中立；新增字段必须三处同改（模型 / `_rec` / `PREFERRED`） |
+| `semantic_scholar_search.py` | S2 数据源：检索与筛选、分页、失败重试与上报、检索完整性报告；含 S2 SDK 封装 |
 | `keyword_fetch.py` | OpenAlex 按 DOI 批量取 `keywords` 与摘要（S2 无 `keywords` 字段，请求会 400） |
 | `paper_table.py` | 元数据表落盘与按需读取（`--stats` / `--filter` / `--select` / `--top-n` / `--enrich-zone`） |
 | `paper_details.py` | Phase 2：按 paper_id/标题批量取详情并翻译 |
@@ -368,7 +405,11 @@ save_crossref(papers, OUT, prefix="crossref", min_rel=3)
 
 `crossref_fallback.py` 已固化该参数；**任何重写分页逻辑的改动都不得删除它**。
 
-### 3.5 Semantic Scholar 的检索机制（2026-09-11 实测）
+### 3.5 Semantic Scholar 的检索机制（2026-09-11 实测）—— 仅 S2 通道
+
+> 本节以及 3.5.x 全部小节描述的是 **S2 通道**的机制。默认数据源已改为 OpenAlex（见 §0.1.5），
+> OpenAlex 支持布尔语法、单页 100 条、`page=` 可翻到 10000 条，**不受本节 5 词上限与
+> `total` 不可信的约束**。两条通道都适用的原则（不做探针轮、禁止并发）见 §4。
 
 > ⚠️ **本节与 §3.4.2 的 Crossref 机制恰好相反，不要混用两者的心智模型。**
 > **S2 = 关键词（词法）检索**；**Crossref = 相关性排序检索**。
@@ -858,7 +899,11 @@ BigData Congress                                3 篇
 
 ## 4. 注意点
 
-### 4.1 失败重试与上报策略（v1.4.0，硬性规则）
+### 4.1 失败重试与上报策略（v1.4.0，硬性规则）—— S2 通道
+
+> **OpenAlex 通道的退避不同**：2 → 4 → 8 → 16 秒，共 4 次重试；额度类 429（body 含
+> budget/credit）**不重试**，直接抛 `ApiUnavailableError`（额度按 UTC 零点重置，退避等不出来）。
+> 403 表示 key 未激活，不是限流。以下「60~110 秒封锁窗口」的描述仅适用于 S2。
 
 `_make_request()` 的重试策略：
 

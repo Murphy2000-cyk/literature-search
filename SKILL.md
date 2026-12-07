@@ -1,11 +1,11 @@
 ---
 name: literature-search
-description: 学术文献检索（主源 Semantic Scholar）：4 轮 ≤5 词关键词、每轮 300 篇，六个环节逐级筛选（检索→去重→近N年→记录合规→期刊等级→BGE排序），每环节落一份 Excel。期刊等级走 easyScholar（默认 JCR 1 区，可切中科院新锐），关键词与部分摘要由 OpenAlex 补齐，Elsevier 论文可走官方 API 补摘要。当用户要"搜索文献""文献检索""找论文""查文献""查期刊分区""补摘要"，或做综述的资料收集时使用。仅适用英文文献；中文文献改用 web_search + site:cnki.net，不要用本 skill。
+description: 学术文献检索（主源 OpenAlex，可切 Semantic Scholar 做交叉验证）：4 轮 ≤5 词关键词、每轮 300 篇，六个环节逐级筛选（检索→去重→近N年→记录合规→期刊等级→BGE排序），每环节落一份 Excel。期刊等级走 easyScholar（默认 JCR 1 区，可切中科院新锐），Elsevier 论文可走官方 API 补摘要。OpenAlex 无需注册即可用，限速宽松、关键词与文献类型随记录自带；S2 作备用与交叉验证。当用户要"搜索文献""文献检索""找论文""查文献""查期刊分区""补摘要"，或做综述的资料收集时使用。仅适用英文文献；中文文献改用 web_search + site:cnki.net，不要用本 skill。
 ---
 
 # 文献检索 Skill
 
-**版本 v2.2.0** · 遵循 Agent Skills 规范 · 所用智能体（Agent）不是 DSH 时见 `INSTALL.md` 第七节
+**版本 v2.2.1** · 遵循 Agent Skills 规范 · 所用智能体（Agent）不是 DSH 时见 `INSTALL.md` 第七节
 
 **详细说明见同目录 `AGENTS.md`；实测数据与历史记录见 `references/实测记录.md`；保存格式与使用示例见 `references/examples-and-details.md`。**
 
@@ -14,12 +14,41 @@ description: 学术文献检索（主源 Semantic Scholar）：4 轮 ≤5 词关
 - **用**：找英文论文、查期刊分区、给已有论文补摘要、做综述的资料收集。
 - **不用**：中文文献（改用 `web_search` + `site:cnki.net`）；只想读已知 DOI 的单篇（直接抓页面更快）。
 
+## 数据源：OpenAlex 主，S2 备
+
+**默认 `--source openalex`；`--source s2` 用于交叉验证与备用。**
+
+| | OpenAlex（默认） | Semantic Scholar（备） |
+|---|---|---|
+| 限速 | 无 key 10 次/秒、免费 key 30 次/秒 | 1 次/秒，高峰期被进一步压制，429 是常态 |
+| 布尔语法 | 支持 `AND` / `OR` / `NOT` 与双引号短语 | **不支持**，写 `AND` 会被当普通词 |
+| 关键词 | 随记录自带 | 无此字段（请求会 400），必须二次补 |
+| 文献类型 | **26 种受控词表**（`article`/`review`/`conference-paper`/`preprint`/`paratext`/`erratum`/`retraction`…） | 只有 `publicationTypes` 字符串数组 |
+| 撤稿 | `is_retracted` 直接可读，被撤记录默认不返回 | 靠标题正则猜 |
+| 注册 | **不用注册**（无 key 有每日免费额度） | 必须申请 key |
+| 计费 | 搜索一页 $0.001；无 key **$0.10/天**（**与同出口 IP 的所有人共享**）、免费 key **$1/天**（独占） | 免费 |
+
+**默认值选 OpenAlex 的直接依据**（2026-12-07 实测，同一查询、同样每轮 100 篇）：
+
+| 指标 | OpenAlex | S2 |
+|---|---|---|
+| 取回篇数 | **100** | 10 |
+| 关键词覆盖 | 100/100 | 0/10 |
+| 摘要覆盖 | 96/100 | 6/10 |
+| 过 JCR 1 区后剩余 | **21** | 3 |
+
+为什么还要留 S2：两源的收录范围与排序算法不同，跑第二遍能发现漏检。
+**换源属实质性变化，必须在汇报里写明换了哪个源、为什么换。**
+
+额度换算：一次完整调研 = 4 轮 × 3 页 = 12 页 ≈ **$0.012**，即无 key 一天约 8 次。
+免费 key 在 https://openalex.org/settings/api 自助获取（填邮箱→点邮件里的链接激活），**不花钱**。
+
 ## 六个环节
 
 每个环节落一份 Excel，行数递减，逐级可核对。每一步的淘汰数写进 `筛选过程记录.md`，
 逐条明细写进 `筛选淘汰记录.xlsx`。
 
-**第 0 层**：每次 S2 请求的原始响应原样存进 `<输出目录>/raw/r{n}_p{n}.json`，
+**第 0 层**：每次检索请求（两个源都一样）的原始响应原样存进 `<输出目录>/raw/r{n}_p{n}.json`，
 不裁剪字段、不解析、不丢记录、含跨轮重复。六件表都是它的视图，冲突时以它为准。
 
 | # | 环节 | 做什么 | 产物 |
@@ -29,12 +58,15 @@ description: 学术文献检索（主源 Semantic Scholar）：4 轮 ≤5 词关
 | 3 | **近 N 年** | **默认近 10 年**，下界 = 今天 − 10 年（精确到日），只设下界；无日期且无年份的排除 | `第3环节_近N年.xlsx` |
 | 4 | **记录合规** | 剔除会议论文、会议录卷级条目、预印本、撤稿；标记版面元素、记录可疑 | `第4环节_记录合规.xlsx` |
 | 5 | **期刊等级** | easyScholar 查分区（默认 JCR 1 区），回填并归档到 `data/journal_zone.xlsx` | `第5环节_期刊等级.xlsx` |
-| 6 | **排序** | OpenAlex 取关键词与摘要 → BGE 单句主题打分 → 可选截取 → 补 Elsevier/PubMed 摘要 | `第6环节_相关度排序.xlsx` |
+| 6 | **排序** | 取关键词与摘要（OpenAlex 源自带，S2 源按 DOI 用 OpenAlex 补）→ BGE 单句主题打分 → 可选截取 → 补 Elsevier/PubMed 摘要 | `第6环节_相关度排序.xlsx` |
 
-**顺序不可随意调**：检索不设年份是为了保留全量原始数据（改 N 只改参数，不重花配额）；
+**顺序不可随意调**：检索不设年份是为了保留全量原始数据（改 N 只改参数，不重花额度）；
 去重必须在最前（身份层操作，否则后续计数被重复记录污染）；年份与记录合规都是本地免费操作，
 排在分区之前；分区查询最贵（easyScholar 限 2 次/秒），必须最后做；摘要补全放到排序与截取之后，
 调用量只跟最终篇数有关。
+
+**类型过滤统一在第 4 环节本地做**，检索阶段不向数据源提类型条件。这样「淘汰记录」里
+每一行都在，事后能核对；服务端先筛会让这类行凭空消失。
 
 ## 领域差异：计算机以会议为主
 
@@ -69,20 +101,22 @@ description: 学术文献检索（主源 Semantic Scholar）：4 轮 ≤5 词关
 
 | # | 数据 | 字段名 | 来源与顺序 |
 |---|---|---|---|
-| 1 | 题目 | `title` | Semantic Scholar |
-| 2 | 关键词 | `keywords` | **OpenAlex**（S2 无此字段，请求它会直接 400） |
-| 3 | DOI | `externalIds` | Semantic Scholar |
-| 4 | 作者信息 | `authors` | Semantic Scholar |
-| 5 | 期刊信息 | `journal` → `publicationVenue` → `venue` | **S2 三级回退，无任何外部途径** |
-| 6 | 摘要 | `abstract` | S2 → OpenAlex → Elsevier → PubMed |
-| 7 | 公开发表时间 | `publicationDate` / `year` | Semantic Scholar |
+| 1 | 题目 | `title` / `display_name` | 当前数据源 |
+| 2 | 关键词 | `keywords` | **OpenAlex 自带**；S2 源下按 DOI 用 OpenAlex 补（S2 无此字段，请求会 400） |
+| 3 | DOI | `externalIds` / `doi` | 当前数据源 |
+| 4 | 作者信息 | `authors` / `authorships` | 当前数据源 |
+| 5 | 期刊信息 | S2：`journal` → `publicationVenue` → `venue`；OA：`primary_location.source.display_name` → `raw_source_name` | 只在响应内部回退，**无任何外部途径** |
+| 6 | 摘要 | `abstract` / `abstract_inverted_index` | 数据源 → OpenAlex → Elsevier → PubMed |
+| 7 | 公开发表时间 | `publicationDate` / `year` / `publication_date` | 当前数据源 |
 
-**三级回退**指同一个 S2 响应里有三个字段可能装刊名，按序取第一个非空的。
-三个都空就标「刊名为空」，不删行，第 5 环节判「未查询到」，不去任何外部途径补。
+**三级回退**指同一个响应里有多个字段可能装刊名，按序取第一个非空的。
+都空就标「刊名为空」，不删行，第 5 环节判「未查询到」，不去任何外部途径补。
 
-**字段存在性断言**（`assert_fields_cover()`）：启动时校验「代码要读取的字段」是否都被
-「请求的字段」覆盖，缺一个立刻抛错。**只校验键是否存在，绝不校验值是否为空** ——
-键不存在是代码 bug，键存在但值为空是数据事实。本 skill 不设任何「空值率超过 X% 就中止」的闸门。
+**字段存在性断言**：启动时校验「代码要读取的字段」是否都被「请求的字段」覆盖，
+缺一个立刻抛错（`semantic_scholar_search.assert_fields_cover` 与
+`openalex_search.assert_fields_cover` **两个源各断言一次**）。
+**只校验键是否存在，绝不校验值是否为空** —— 键不存在是代码 bug，键存在但值为空是数据事实。
+本 skill 不设任何「空值率超过 X% 就中止」的闸门。
 
 **六类必得**（题目 / DOI / 作者 / 期刊 / 发表时间 / 关键词）必须拿到，缺失要在完整性汇报里说明是数据源缺失；
 **摘要非硬性**，能拿多少算多少。`field_completeness()` 在第 1 与第 6 环节各统计一次并打印。
@@ -96,9 +130,13 @@ description: 学术文献检索（主源 Semantic Scholar）：4 轮 ≤5 词关
 
 ## 模块
 
-`search_pipeline.py`（**六环节编排，首选入口**）、`semantic_scholar_search.py`（S2 检索与 SDK）、
+`search_pipeline.py`（**六环节编排，首选入口**）、
+`openalex_search.py`（**默认数据源**：检索、字段映射、完整性报告）、
+`paper_model.py`（`PaperInfo` 数据模型，数据源中立，两个源共用）、
+`semantic_scholar_search.py`（S2 数据源与 SDK）、
 `paper_table.py`（Excel 落盘与按需读取）、`journal_quartile.py`（分区查询与归档，easyScholar 主通道）、
-`venue_rules.py`（记录合规判定，六类判据集中于此）、`keyword_fetch.py`（OpenAlex 批量取关键词与摘要）、
+`venue_rules.py`（记录合规判定，六类判据集中于此，优先读受控词表）、
+`keyword_fetch.py`（OpenAlex 批量取关键词与摘要，S2 源下才需要跑）、
 `relevance_scorer.py`（BGE 排序）、`abstract_fill.py`（Elsevier / PubMed 补摘要）、
 `paper_details.py`（按需补详情）、`translator.py`（翻译）、`crossref_fallback.py`（备用检索源，需授权）、
 `bge_status.py`（查看 BGE 内存占用）、`evals/`（自测脚本）。
@@ -109,9 +147,13 @@ BGE 排序即可，泛领域论文靠排序与人工复核兜住。
 ## 使用方法
 
 ```bash
-# 六环节一次跑完（推荐）
+# 六环节一次跑完（推荐，默认 OpenAlex）
 python search_pipeline.py --out <目录> --topic "one sentence in English" \
     --years 10 --zone-basis jcr --zone 1 \
+    "query one" "query two" "query three" "query four"
+
+# 换成 Semantic Scholar 交叉验证（同一组查询再跑一遍，比对新旧两个表）
+python search_pipeline.py --out <目录> --source s2 --topic "..." \
     "query one" "query two" "query three" "query four"
 
 # 只要部分环节、或对已有表操作
@@ -131,7 +173,8 @@ from search_pipeline import run
 
 paths = run(queries=["...", "...", "...", "..."],
             topic="one sentence describing the topic in English",
-            out_dir=OUT, years=10, zone_basis="jcr", zone_filter=("1",))
+            out_dir=OUT, years=10, zone_basis="jcr", zone_filter=("1",),
+            source="openalex")          # 或 "s2"
 # 返回后【请让进程结束】—— BGE 占的内存只有进程退出才归还
 ```
 
@@ -146,8 +189,11 @@ paths = run(queries=["...", "...", "...", "..."],
 新锐分区、中科院升级版、中科院基础版、JCR 四套列，切换标准只换筛选参数，不动表结构。
 
 easyScholar 是**按刊名**查询的接口，ISSN 不是主键。查询顺序：原名 → 失败则规范化刊名重试
-→ 仍失败标「无法查询(会议论文/预印本/其他原因)」。限速 1 秒 1 次，已收录 60 天、
-未收录 30 天、查询失败一律重试。LetPub 仅作兜底，**必须经用户明确同意**才启用。
+→ 仍失败标「无法查询(会议论文/预印本/其他原因)」。限速 1 秒 1 次；已收录与未收录都在
+30 天后重查，查询失败一律重试。LetPub 仅作兜底，**必须经用户明确同意**才启用。
+
+⚠️ 检索提速之后，分区查询成了新的耗时大头：一轮跑完可能有 50 本以上的刊要串行查，
+约 1 分钟。这是目前整条流水线最慢的一段，不要误以为是检索卡住了。
 
 ## 摘要补全
 
@@ -155,8 +201,8 @@ easyScholar 是**按刊名**查询的接口，ISSN 不是主键。查询顺序�
 
 | 档 | 时机 | 范围 | 说明 |
 |---|---|---|---|
-| 0 | 检索时 | 全部 | S2 自带 |
-| 1 | 排序前 | 全部 | OpenAlex，与取关键词**同一次批量请求**，零额外成本 |
+| 0 | 检索时 | 全部 | 数据源自带（OpenAlex 覆盖较高；S2 偏低） |
+| 1 | 排序前 | 全部 | OpenAlex，S2 源下与取关键词**同一次批量请求**，零额外成本 |
 | 2 | 截取后 | 最终集合 | Elsevier，仅 `10.1016/`；判据是响应有无 `dc:description`，**不看状态码**（无权限也返回 200） |
 | 3 | 截取后 | 最终集合 | PubMed，按 DOI 反查 PMID |
 
@@ -179,43 +225,51 @@ Crossref 与网页渲染两档已删除，不要再加回来。
 
 ## 如实汇报（最高优先级）
 
-调研过程中的任何异常都必须如实、完整地汇报，不得隐瞒、美化或省略。
+调研过程中的任何异常都必须如实、完整、不美化地汇报。
 
 | 情形 | 必须说明 |
 |---|---|
-| 完全没检索到文献 | 区分**确实未命中**（查询正常完成、返回 0 条）与**检索失败**（429 / 密钥 / 网络）。后者不能得出「该领域没有文献」的结论 |
+| 完全没检索到文献 | 区分**确实未命中**（查询正常完成、返回 0 条）与**检索失败**（429 / 额度 / 网络）。后者不能得出「该领域没有文献」的结论 |
 | 只检索到部分文献 | 说明哪些查询失败、哪些达到抓取上限、被哪些条件收窄 |
 | 中途换过数据源 | 换源必须先经用户同意，并说明判定标准不同 |
 | 分区数据缺失 | 说明多少行因「未查询到」被排除，可能漏掉本属 1 区的期刊 |
 | 摘要补全不齐 | 说明补到多少、各来源分布、未补到的是「本来没有」还是「无权限」 |
 | 人工去噪 | 说明剔除标准与数量，避免被当成全部命中 |
+| 用 OpenAlex | 说明是否配置了 API key（决定当天可用额度），以及本次估算花费 |
 
-**强制留痕**：`searcher.save_search_report(OUT)` 产出检索完整性报告；
-`run()` 自动产出 `筛选过程记录.md` 与 `筛选淘汰记录.xlsx`。这两份必须随结果一起交付。
+**强制留痕**：`searcher.save_search_report(OUT)` 产出检索完整性报告（OpenAlex 源下
+额外含页数与估算费用）；`run()` 自动产出 `筛选过程记录.md`（含数据源与费用）与
+`筛选淘汰记录.xlsx`。这两份必须随结果一起交付。
 
 ## 注意点
 
-1. **失败即上报，绝不静默。** 采用**指数退避**（10s → 20s → 40s，累计约 70 秒，
-   覆盖官方与实测的 60~110 秒封锁窗口），共 3 次重试；仍失败即抛
-   `ApiUnavailableError`，暂停并**立即向用户提出二选一**：① 等待 3~5 分钟后重试（首选）；
-   ② 改用 Crossref 备用源（最后手段，须说明其缺失）。不得自行决定，不得继续遍历剩余查询。
-2. **不使用匿名请求。** 未配置密钥直接报错；失败也不降级为匿名。
-3. **严格串联，不靠换端点绕过限流。** 官方口径是**带 key 配额 1 RPS、全端点共享**，
-   且高峰期会被进一步压制。所以：单进程串行、全局限速器覆盖所有端点、
-   遇到 429 只退避等待，绝不改走另一个端点（换端点不能绕过配额）。
-3. **失败不等于密钥失效。** S2 限流后会进入封锁期，期间一律 429，key 本身有效。
-   应报「服务端限流封锁中」，不得报「密钥失效」。
-4. **禁止并发。** 同一时间只跑一个检索进程，多查询串行。
-5. **不要凭单次成功判断恢复。** 同一请求几秒内可能一次 200 一次 429，间隔大小与成败无稳定关系。
+1. **失败即上报，绝不静默。** 两个源都是指数退避后仍失败即抛 `ApiUnavailableError`，
+   暂停并**立即向用户提出二选一**：① 等待后重试；② 换另一个源（须说明换源代价）。
+   不得自行决定，不得继续遍历剩余查询。
+   - **OpenAlex**：退避 2 → 4 → 8 → 16 秒，共 4 次重试。**额度类 429（当日预算耗尽）不重试**——
+     额度按 UTC 零点重置，退避等不出来，只能等或配 key。
+   - **S2**：退避 10 → 20 → 40 秒，共 3 次，覆盖其 60~110 秒封锁窗口。
+2. **S2 不使用匿名请求。** 未配置密钥直接报错；失败也不降级为匿名。
+   **OpenAlex 不同：无 key 是官方一等模式**（有明确的免费额度与速率），允许无 key 运行。
+3. **严格串联，不靠换端点绕过限流。** S2 官方口径是带 key 配额 1 RPS、全端点共享。
+   单进程串行、全局限速器覆盖所有端点、遇到 429 只退避等待。
+4. **失败不等于密钥失效。** S2 限流后会进入封锁期，期间一律 429，key 本身有效。
+   应报「服务端限流封锁中」，不得报「密钥失效」。OpenAlex 的 403 才是 key 问题
+   （最典型是申请了没点邮件里的激活链接）。
+5. **禁止并发。** 同一时间只跑一个检索进程，多查询串行。
 6. **S2 是关键词检索，不是语义检索。** `/paper/search` 无布尔语法；匹配范围含摘要；
    **单条查询最多 5 个关键词**（超限直接报错）；**`total` 字段不可信**，绝不能用它说明
    「某领域有多少文献」。需要布尔语法或超过 1000 条时改用 `/paper/search/bulk`。
+   **OpenAlex 支持布尔**（`(A OR B) AND "phrase" NOT C`），上限 100 条结果/页、
+   10000 条总深翻。
 7. **不做探针轮。** 各轮的「微调变体」本身承担试探作用。
 8. **BGE 只加载一次，靠进程退出释放内存。** 进程内无法把 torch 占的内存还给系统。
 9. **禁止用「标题词数」或「全大写」判断记录类别。** 短标题里有真论文，全大写长标题在
    老文献里极常见。唯一可用的是精确认词表。
 10. **会议规则必须配正规期刊白名单**，否则会误杀
     `Proceedings of the Institution of Mechanical Engineers` 这类正规期刊。
+    OpenAlex 的 `type` 词表只是**加分项**：官方明说 `conference-paper` 等新值
+    "coverage is currently low or zero"，只认词表会漏判，因此刊名正则继续保留，两者取并集。
 11. **撤稿与勘误分开处理**：撤稿剔除并单独记数；勘误的原文有效，只标记不剔除。
 12. **翻译可选。** 缺 `ANTHROPIC_AUTH_TOKEN` 时自动跳过并保留英文，不算失败。
 
@@ -223,11 +277,14 @@ Crossref 与网页渲染两档已删除，不要再加回来。
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `ApiUnavailableError` | 服务端限流封锁 | 立即向用户提问：等待重试，还是改用 Crossref。**不要说成密钥失效** |
-| `AssertionError: 请求字段未覆盖解析字段` | 有人新增了读取字段却没加进 `S2_FIELDS_LIST` | 补进该常量，不要在调用处临时拼字段串 |
-| 刊名整列为空 | 请求里漏了 `journal` / `publicationVenue` | 检查 `S2_FIELDS`，并确认 `_parse_paper` 走的是三级回退 |
+| OpenAlex `HTTP 429` + body 含 budget/credit | 当日免费额度用尽 | 等到 UTC 零点，或配免费 key（$1/天）。**不要反复重试** |
+| OpenAlex `HTTP 403 key_not_activated` | key 申请了、但邮件里的激活链接没点 | **程序会自动切回无 key 额度继续跑，不中断**；点完链接后下次运行自动用上 key，无需改配置 |
+| `ApiUnavailableError`（S2） | 服务端限流封锁 | 立即向用户提问：等待重试还是换 `--source openalex`。**不要说成密钥失效** |
+| `AssertionError: 请求字段未覆盖解析字段` | 新增了读取字段却没加进 `S2_FIELDS_LIST` / `OA_SELECT` | 补进对应常量，不要在调用处临时拼字段串 |
+| 刊名整列为空 | 请求里漏了 `journal` / `publicationVenue` / `primary_location` | 检查字段常量，确认解析走的是回退链 |
 | 分区大量「未查询到」 | 刊名为空，或该刊未被分区库收录 | 先看「期刊」列是否为空；属预期时如实说明局限 |
 | 检索结果 0 篇 | 可能确实未命中，也可能查询失败 | 用 `search_report()` 判断，`complete=true` 才算确实未命中 |
+| 「期刊」列出现机构仓库名 | OpenAlex 把机构仓储也算作 source | 这类记录 `source.type=repository`，分区查不到会在第 5 环节自然淘汰；汇报时说明 |
 | 输出目录不符预期 | 默认 `~/literature-search-out` | 设 `LITSEARCH_OUT_DIR`，或显式传 `out_dir` |
 
 ## 资源导航

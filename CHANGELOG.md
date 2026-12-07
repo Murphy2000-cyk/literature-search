@@ -3,6 +3,88 @@
 本项目的版本号描述**检索行为与产出格式的变化**。每条都附了当初的实测依据 ——
 这个 skill 的绝大多数设计取舍来自实测踩坑，而不是先验推理。
 
+## v2.2.1
+
+**数据源换主：OpenAlex 成为默认，Semantic Scholar 降为交叉验证与备用。**
+
+> **关于版本号**：本次变更在语义上属**破坏性变更**（默认数据源从 S2 换成了 OpenAlex，
+> 老脚本若依赖「默认就走 S2」的行为，升级后结果会变）。版本号按维护者决定定为 `2.2.1`，
+> 不按 semver 的 major 递增。**升级前请确认下游是否硬编码了 S2 的行为**，
+> 需要旧行为时显式加 `--source s2`。
+
+### 新增
+
+- **`openalex_search.py`**：OpenAlex 数据源，与 S2 检索器同构的公开接口
+  （`search_paginated` / `collected_partial` / `search_report` / `save_search_report` /
+  `raw_sink`），`search_pipeline` 不需要为两个源写两套分支。
+- **`paper_model.py`**：`PaperInfo` 从 `semantic_scholar_search.py` 拆出，数据源中立。
+  S2 模块 re-export，旧调用（`relevance_scorer` / `paper_table` / `paper_details`）一行未改。
+- **`--source openalex|s2`**，默认 `openalex`。编程调用 `run(..., source=...)`。
+- **新增两列**：`记录类型`（OpenAlex 受控词表值）、`数据源`（openalex / semantic_scholar）。
+  交叉验证时靠这两列区分「两源都命中」与「只有一源命中」。
+- **`筛选过程记录.md` 新增「数据源」与「估算费用」两行**，额度可核对。
+- **OpenAlex 摘要还原**：`abstract_inverted_index` 倒排索引按位置拼回原文，
+  不补洞（补洞会造出原文没有的词）。
+
+### 变更
+
+- **第 4 环节判定改为「词表 ∪ 正则」**：`venue_rules.classify_record()` 新增 `work_type` 参数，
+  OpenAlex 的 `preprint` / `conference-paper` / `conference-abstract` / `retraction` /
+  `erratum` / `paratext` 直接映射到六类判据。
+  **但不替换刊名正则** —— 官方明说 `conference-paper` 等新值 "coverage is currently low or zero"，
+  只认词表会漏判（实测 25 篇里 2 篇标对，其余会议论文仍标 article）。
+- **第 6 环节在 OpenAlex 源下跳过按 DOI 回查关键词**（`stage_rank(fetch_keywords=False)`）：
+  关键词随检索记录自带，再查一遍纯属重复请求。S2 源下行为不变。
+- **类型过滤统一放在第 4 环节本地做**，检索阶段不向 OpenAlex 提类型条件。
+  服务端先筛会让「淘汰记录」凭空少一批行，事后无法核对。
+- **S2 的「禁止匿名请求」不再适用于 OpenAlex**：无 key 是 OpenAlex 官方一等模式
+  （有明确免费额度与速率），模块允许无 key 运行并提示额度。
+- **分区重查间隔统一为 30 天**（`journal_quartile.ZONE_TTL_DAYS` 60 → 30，用户 2026-11-03 指定）：
+  此前「已收录」要 60 天才重查，与文档写的「30 天后重查」不一致，现统一为 30 天。
+
+### 修复
+
+- **`筛选淘汰记录.xlsx` 的重复列**：`淘汰原因` / `淘汰环节` 曾各出现两次
+  （`dict(_rec(...), 淘汰环节=...)` 绕过了 `_EXTRA_ALIAS`，而 `PREFERRED` 里又有一份）。
+  改为走 `_rec(**extra)`，重复列消失（实测 41 列 → 39 列）。
+- **OpenAlex 额度类 429 不重试**：`reason` 含 budget/credit 时直接抛 `ApiUnavailableError`。
+  额度按 UTC 零点重置，退避等不出来。
+- **待激活 key 不再掐死检索**：申请了 key 但没点邮件里的激活链接时，接口返回
+  `403 key_not_activated`。原实现按硬失败处理，会为了一个还没生效的 key 把本来能跑的检索整条掐断。
+  现在检测到该状态**自动摘掉 key、切回无 key 免费额度继续**，点完链接后下次运行自动用上。
+- **费用估算分档**：搜索页 $0.001、列表页 $0.0001，原实现按搜索价统一计算，
+  把按 ID 批量取详情的成本高估 10 倍。现分 `pages_fetched` / `list_pages` 两数计价。
+- **README「快速开始」的代码块被一句引用插断**（`> 现行架构…` 落在 ```python 围栏内，
+  渲染成代码），已把引用移出围栏。
+
+### 实测依据（2026-12-07，同一查询 `external thermal insulation debonding radar`）
+
+| 指标 | OpenAlex | S2 |
+|---|---|---|
+| 取回篇数（每轮 100） | **100** | 10 |
+| 关键词覆盖 | 100/100 | 0/10（后由 OpenAlex 补 3） |
+| 摘要覆盖 | 96/100 | 6/10 |
+| 通过近 10 年 | 89 | 7 |
+| 通过记录合规 | 83 | 5 |
+| 通过 JCR 1 区 | **21** | 3 |
+
+同一查询召回差 **10 倍**，且 S2 那 10 篇里只命中了 1 篇已知核心论文（GPR 粘结状态），
+OpenAlex 的 100 篇里 3 篇全中。
+
+### 计费与额度的现状（必读）
+
+OpenAlex 自 2026-02 起按额度计费：搜索一页 $0.001、普通列表一页 $0.0001、单条记录免费。
+
+| 身份 | 每天额度 | 速率 | 共享范围 |
+|---|---|---|---|
+| 不带 key | **$0.10** | 10 次/秒 | **与同出口 IP 的所有人共享** |
+| 免费 key | **$1.00** | 30 次/秒 | 自己独占 |
+
+一次完整调研 = 4 轮 × 3 页 = 12 页 ≈ $0.012，即**无 key 一天约 8 次**。
+免费 key 在 https://openalex.org/settings/api 自助获取（填邮箱→点邮件链接激活），不花钱。
+
+---
+
 ## v2.2.0
 
 架构性重写。**凡与 v2.1.x 及更早描述冲突处，以本版本为准。**
@@ -85,7 +167,7 @@
 - **`data/journal_zone.xlsx` 作为分区数据权威源**，五列：期刊名 / ISSN / 分区 / 状态 / 查询日期（`YYYY-MM-DD`）。
   状态三值：`已收录` / `未收录` / `查询失败`。
 - 每查到一本刊就写一行，日期记当天；下次遇到同一本刊直接命中，不再联网。
-- 有效期：`已收录` **60 天**，`未收录` 30 天，`查询失败` 一律重试。判断是**惰性**的，
+- 有效期：`已收录` **30 天**（2026-11-03 由 60 天改为 30 天），`未收录` 30 天，`查询失败` 一律重试。判断是**惰性**的，
   只对本次检索实际用到的那几本刊判断新不新；表里其他过期行不会被无端重查。
 - `python journal_quartile.py --stats` 看总量与各状态计数。
 - `python paper_table.py --enrich-zone --refresh` 全量更新。

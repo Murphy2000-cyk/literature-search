@@ -40,6 +40,10 @@ from semantic_scholar_search import (
     check_keyword_count, check_rounds, MAX_KEYWORDS,
     DEFAULT_PUBLICATION_TYPES, DEFAULT_PER_ROUND,
 )
+from openalex_search import (
+    OpenAlexSearcher,
+    assert_fields_cover as assert_oa_fields_cover,
+)
 from relevance_scorer import RelevanceScorer
 from journal_quartile import zone_map_for_journals
 import venue_rules
@@ -166,6 +170,10 @@ def _rec(p, **extra):
         "record_reasons": p.record_reasons,
         "zone_basis": p.zone_basis,
         "zone_status": p.zone_status,
+        # 数据源与原始文献类型：做交叉验证时靠这两列区分
+        # 「两源都命中」与「只有一源命中」，以及核对类型判定依据。
+        "record_type": p.record_type,
+        "source": p.source,
     }
     # 调用方可能用中文键传扩展列，而 PREFERRED 里声明的是英文键。
     # 不做这一步的话 build_columns 会按不同的 key 各建一列，Excel 里出现同名重复列。
@@ -359,7 +367,9 @@ def stage_compliance(papers, allow_preprint=False, allow_conference=False):
             title=p.title, venue=p.venue,
             publication_types=(["Conference"] if p.is_conference else []),
             external_ids=({"ArXiv": 1} if p.is_preprint else {}),
-            doi=p.doi, abstract=p.abstract, year=p.year)
+            doi=p.doi, abstract=p.abstract, year=p.year,
+            # OpenAlex 源下这是受控词表值；S2 源下为空字符串（走原有规则）。
+            work_type=p.record_type)
         p.is_retracted = bool(cls["is_retracted"])
         p.is_layout_record = bool(cls["is_layout_record"])
         p.is_suspicious = bool(cls["is_suspicious"])
@@ -412,12 +422,16 @@ def stage_zones(papers, basis, refresh=False, verbose=True):
 
 
 def stage_rank(papers, topic, use_bge=True, w_title=0.6, w_kw=0.4,
-               top_n=None):
-    """第 6 环节前半：OpenAlex 取关键词与摘要 → BGE 排序 → 可选截取。"""
+               top_n=None, fetch_keywords=True):
+    """第 6 环节前半：OpenAlex 取关键词与摘要 → BGE 排序 → 可选截取。
+
+    `fetch_keywords=False` 时跳过按 DOI 回查关键词（OpenAlex 源下关键词
+    随检索记录自带，再查一遍纯属重复请求、白花额度）。
+    """
     if not papers:
         return papers, []
     dois = [p.doi for p in papers if p.doi]
-    if dois:
+    if fetch_keywords and dois:
         print(f"[OpenAlex] 按 DOI 批量取关键词与摘要（{len(dois)} 个 DOI）")
         data = keyword_fetch.fetch_by_dois(dois, verbose=True)
         n_kw = n_ab = 0
@@ -476,12 +490,25 @@ def run(queries, topic, out_dir, per_round=None, years=10,
         zone_basis="jcr", zone_filter=("1",), top_n=None,
         use_bge=True, refresh_zone=False, publication_types=None,
         max_keywords=None, strict=True, searcher=None, verbose=True,
-        allow_preprint=False, allow_conference=None, domain="general"):
+        allow_preprint=False, allow_conference=None, domain="general",
+        source="openalex"):
     """跑完六个环节，返回本次产物路径字典。
+
+    `source`：数据源，`"openalex"`（默认）或 `"s2"`。
+        OpenAlex 限速宽松（无 key 10 次/秒、免费 key 30 次/秒）且自带关键词、
+        摘要与受控类型词表，是日常检索的主力；S2 留作交叉验证与备用
+        （它的检索排序与收录范围不同，两源都跑一遍能发现漏检）。
 
     ⚠️ 本函数返回后**请让进程结束**，否则 BGE 占的内存不会归还。
     """
     os.makedirs(out_dir, exist_ok=True)
+    src = str(source or "openalex").strip().lower()
+    if src in ("s2", "semanticscholar", "semantic_scholar"):
+        src = "s2"
+    elif src in ("openalex", "oa", ""):
+        src = "openalex"
+    else:
+        raise ValueError(f"未知数据源：{source}（只支持 openalex / s2）")
     pub_types = publication_types or DEFAULT_PUBLICATION_TYPES
     per_round = per_round or DEFAULT_PER_ROUND
     max_keywords = max_keywords or MAX_KEYWORDS
@@ -495,8 +522,11 @@ def run(queries, topic, out_dir, per_round=None, years=10,
     ledger = Ledger()
     out = {}
 
-    # 字段存在性断言：请求字段必须覆盖解析字段，缺一个立刻失败
+    # 字段存在性断言：请求字段必须覆盖解析字段，缺一个立刻失败。
+    # 两个源都断言一次 —— 只断言当前选中的那个，另一条通道的字段漏配
+    # 就会一直潜伏到有人切过去那天才爆。
     assert_fields_cover(S2_FIELDS)
+    assert_oa_fields_cover()
 
     # 规范校验：轮数与关键词数（不合规直接拦，避免静默少召回）
     check_rounds(queries, strict=strict)
@@ -509,9 +539,14 @@ def run(queries, topic, out_dir, per_round=None, years=10,
     if verbose:
         print(f"[PIPELINE] {len(queries)} 轮 × 每轮 {per_round} 篇（{pages} 页）"
               f"→ 候选池最多 {per_round * len(queries)} 篇")
-        print(f"[PIPELINE] 预计 {pages * len(queries)} 次 S2 请求")
+        print(f"[PIPELINE] 数据源={src}，预计 {pages * len(queries)} 次检索请求")
 
-    s = searcher or SemanticScholarSearcher()
+    if searcher is not None:
+        s = searcher
+    elif src == "s2":
+        s = SemanticScholarSearcher()
+    else:
+        s = OpenAlexSearcher()
 
     # ---- 第 1 环节 ----
     groups, merged, rounds_of, query_of = stage_search(
@@ -574,7 +609,7 @@ def run(queries, topic, out_dir, per_round=None, years=10,
         k = f"[{_t}] {_why}"
         r3[k] = r3.get(k, 0) + 1
     ledger.add(STAGES[2], before, len(papers), r3,
-               [dict(_rec(_p), 淘汰环节=STAGES[2], 淘汰原因=_why, 淘汰原因类型=_t)
+               [_rec(_p, 淘汰环节=STAGES[2], 淘汰原因=_why, 淘汰原因类型=_t)
                 for _p, _t, _why in dropped])
 
     # ---- 第 4 环节 ----
@@ -584,7 +619,7 @@ def run(queries, topic, out_dir, per_round=None, years=10,
         allow_conference=allow_conference)
     out["stage4"] = _save([_rec(p) for p in papers], out_dir, STAGES[3])
     ledger.add(STAGES[3], before, len(papers), reasons,
-               [dict(_rec(_p), 淘汰环节=STAGES[3], 淘汰原因=_why, 淘汰原因类型=_t)
+               [_rec(_p, 淘汰环节=STAGES[3], 淘汰原因=_why, 淘汰原因类型=_t)
                 for _p, _t, _why in dropped])
 
     # ---- 第 5 环节 ----
@@ -609,13 +644,14 @@ def run(queries, topic, out_dir, per_round=None, years=10,
         k = f"[{_t}] {_why}"
         zr[k] = zr.get(k, 0) + 1
     ledger.add(STAGES[4], before, len(kept5), zr,
-               [dict(_rec(_p), 淘汰环节=STAGES[4], 淘汰原因=_why,
+               [_rec(_p, 淘汰环节=STAGES[4], 淘汰原因=_why,
                      淘汰原因类型=_t) for _p, _t, _why in drop5])
     papers = kept5
 
     # ---- 第 6 环节 ----
     before = len(papers)
-    papers, truncated = stage_rank(papers, topic, use_bge=use_bge, top_n=top_n)
+    papers, truncated = stage_rank(papers, topic, use_bge=use_bge, top_n=top_n,
+                                   fetch_keywords=(src != "openalex"))
     stage_abstracts(papers, verbose=verbose)
     rec6 = [_rec(p) for p in papers]
     out["stage6"] = _save(rec6, out_dir, STAGES[5])
@@ -626,6 +662,9 @@ def run(queries, topic, out_dir, per_round=None, years=10,
     ledger.add(STAGES[5], before, len(papers), {})
 
     params = {
+        # 数据源与费用留痕：换源会改变召回范围与排序，事后必须能看出这批
+        # 结果是谁给的；费用写出来是为了让"今天额度还剩多少"有据可查。
+        "数据源": f"{src}（openalex=默认；s2=交叉验证/备用）",
         "检索轮数": len(queries),
         "每轮上限": per_round,
         "近 N 年": f"{years}（下界 {lower}，只设下界，不设上界）",
@@ -640,6 +679,13 @@ def run(queries, topic, out_dir, per_round=None, years=10,
         "截取": f"前 {top_n} 篇" if top_n else "不截取",
         "统计窗口": f"{lower} 至 {date.today()}",
     }
+    # OpenAlex 按页计费：把本次花费写进过程记录，方便核对每日额度。
+    # S2 没有这个概念（失败时 AttributeError），直接跳过即可。
+    try:
+        params["估算费用"] = (f"${s.estimated_cost_usd()}"
+                              f"（搜索页 {s.pages_fetched} 页，$0.001/页）")
+    except AttributeError:
+        pass
     ledger.write(out_dir, params)
     return out
 
@@ -647,6 +693,9 @@ def run(queries, topic, out_dir, per_round=None, years=10,
 def main():
     ap = argparse.ArgumentParser(description="六环节文献检索流水线")
     ap.add_argument("--out", required=True, help="输出目录")
+    ap.add_argument("--source", choices=["openalex", "s2"], default="openalex",
+                    help="数据源：openalex（默认；限速宽松、关键词与类型随记录自带）"
+                         "或 s2（Semantic Scholar；用于交叉验证与备用）")
     ap.add_argument("--topic", default="",
                     help="一句英文主题描述，仅供 BGE 排序（与检索词分开）")
     ap.add_argument("--per-round", type=int, default=None,
@@ -691,13 +740,18 @@ def main():
                     strict=not a.loose,
                     allow_preprint=a.allow_preprint,
                     allow_conference=(a.allow_conference or a.domain == "cs"),
-                    domain=a.domain)
+                    domain=a.domain, source=a.source)
     except ApiUnavailableError as e:
         print(f"[FATAL] {e}")
         print("[ACTION] 立即向用户提出二选一：")
-        print("  1) 等待 3~5 分钟后重试（首选）")
-        print("  2) 改用 Crossref 备用源，并必须说明其缺失：只能检索到有 DOI 的文献、"
-              "摘要覆盖低、只返回相关性前 N 条、覆盖偏向有 DOI 的英文期刊")
+        if a.source == "s2":
+            print("  1) 等待 3~5 分钟后重试（首选）")
+            print("  2) 改用 --source openalex（默认数据源，限速宽松）——"
+                  "代价是排序与收录范围不同，属换源，须说明")
+        else:
+            print("  1) 等待后重试，或配置免费 OPENALEX_API_KEY 提高额度")
+            print("  2) 改用 --source s2 交叉验证 —— S2 限速 1 次/秒，"
+                  "429 概率高，须说明其缺失")
         raise SystemExit(2)
     for k, v in paths.items():
         print(f"[OUT] {k}: {v}")

@@ -163,8 +163,21 @@ def is_suspicious(doi: str, venue: str, abstract: str) -> bool:
 
 
 def classify_record(title="", venue="", publication_types=None,
-                    external_ids=None, doi="", abstract="", year=0) -> dict:
+                    external_ids=None, doi="", abstract="", year=0,
+                    work_type="") -> dict:
     """一次性判完六类，返回标志位与命中原因。
+
+    Args:
+        work_type: **OpenAlex 受控词表值**（article / review / conference-paper /
+            preprint / paratext / erratum / retraction / book-chapter ...）。
+            S2 源下传空字符串，此时完全走刊名正则与 publicationTypes。
+
+    ⚠️ 为什么 work_type 只是"加分项"而不是替换刊名正则
+        官方词表明说 `conference-paper` / `conference-abstract` 等较新的值
+        "coverage is currently low or zero"，也就是说相当一部分会议论文
+        在 type 里仍被标成 article。只认词表会**漏判**；只认正则又会**误杀**
+        （`Proceedings of the Institution of Mechanical Engineers` 是正规期刊）。
+        所以两者取并集：任一命中即算命中，理由里写明是哪一路判出来的。
 
     Returns:
         {
@@ -182,13 +195,25 @@ def classify_record(title="", venue="", publication_types=None,
     external_ids = external_ids or {}
     reasons = []
 
-    is_preprint = "ArXiv" in external_ids
-    if is_preprint:
+    # ---- 受控词表信号（OpenAlex）。空字符串时全部为 False，逻辑等价于旧版 ----
+    wt = (work_type or "").strip().lower()
+    type_preprint = wt in ("preprint",)
+    type_conference = wt in ("conference-paper", "conference-abstract")
+    type_retracted = wt in ("retraction",)
+    type_erratum = wt in ("erratum",)
+    type_layout = wt in ("paratext", "supplementary-materials")
+
+    is_preprint = type_preprint or ("ArXiv" in external_ids)
+    if type_preprint:
+        reasons.append("预印本(OpenAlex type)")
+    elif "ArXiv" in external_ids:
         reasons.append("预印本(arXiv ID)")
     elif PREPRINT_VENUE_PATTERN.search(venue or ""):
         is_preprint = True
         reasons.append("预印本(刊名含预印本平台)")
 
+    if type_conference:
+        reasons.append("会议论文(OpenAlex type)")
     if "Conference" in publication_types:
         reasons.append("会议论文(publicationTypes)")
 
@@ -199,16 +224,22 @@ def classify_record(title="", venue="", publication_types=None,
     if vol:
         reasons.append("会议录卷级条目")
 
-    ret = is_retracted(title)
-    if ret:
+    ret = is_retracted(title) or type_retracted
+    if type_retracted:
+        reasons.append("撤稿(OpenAlex type)")
+    elif ret:
         reasons.append("撤稿")
 
-    err = is_erratum(title)
-    if err:
+    err = is_erratum(title) or type_erratum
+    if type_erratum:
+        reasons.append("勘误(OpenAlex type,仅标记)")
+    elif err:
         reasons.append("勘误(仅标记)")
 
-    layout = is_layout_record(title)
-    if layout:
+    layout = is_layout_record(title) or type_layout
+    if type_layout:
+        reasons.append("版面元素(OpenAlex type,仅标记)")
+    elif layout:
         reasons.append("版面元素(仅标记)")
 
     susp = is_suspicious(doi, venue, abstract)
@@ -216,7 +247,8 @@ def classify_record(title="", venue="", publication_types=None,
         reasons.append("记录可疑(无DOI无刊名无摘要,仅标记)")
 
     return {
-        "is_conference": ("Conference" in publication_types
+        "is_conference": (type_conference
+                          or "Conference" in publication_types
                           or is_conference_venue(venue)),
         "is_proceedings_volume": vol,
         "is_preprint": is_preprint,

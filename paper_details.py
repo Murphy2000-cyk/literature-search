@@ -234,6 +234,25 @@ def main():
         print("[ERROR] No valid paper IDs found")
         sys.exit(1)
 
+    # 数据源分派（v2.2.1）：OpenAlex 的 PaperID 形如 W123456789，S2 的是 40 位十六进制。
+    # 默认数据源已改为 OpenAlex，表里的 PaperID 都是 W 形态，直接送 S2 batch 会**整批落空**，
+    # 而落空会被误读成"这些论文不存在"。
+    #
+    # 而且 OpenAlex 源的检索记录本身就带摘要、DOI、关键词与 OA 链接，
+    # Phase 2 原本要补的东西它在第 1 环节就已经有了 —— 所以这里不是"降级"，
+    # 而是明确告诉用户这一步多余，别白花请求。
+    _oa = [i for i in paper_ids if len(i) > 1 and i[0] == "W" and i[1:].isdigit()]
+    if _oa:
+        if len(_oa) == len(paper_ids):
+            print(f"[INFO] 这 {len(_oa)} 个 ID 是 OpenAlex 的（W 开头），S2 接口不认识它们。")
+            print("       OpenAlex 源的检索结果已自带摘要 / DOI / 关键词 / OA 链接，")
+            print("       不需要再跑 Phase 2：直接打开输出目录的「第6环节_相关度排序.xlsx」。")
+            print("       若确实需要 S2 侧的详情，请先 --source s2 跑一遍拿到 S2 的 PaperID。")
+            sys.exit(0)
+        print(f"[WARN] 混用了两种 ID：{len(_oa)} 个 OpenAlex ID 已跳过"
+              f"（它们的信息在第 6 环节表里），其余 {len(paper_ids) - len(_oa)} 个照常查。")
+        paper_ids = [i for i in paper_ids if i not in _oa]
+
     print("=" * 60)
     print("Phase 2: Paper Detail Query + Translation")
     print("=" * 60)
