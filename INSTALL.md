@@ -59,7 +59,7 @@ python -m pip install requests sentence-transformers torch numpy openpyxl psutil
 | `psutil` | `bge_status.py` 查内存占用必需；`relevance_scorer.py` 只用它打印内存，缺了照常排序 |
 | `curl_cffi` | 不是本仓库的依赖，是可选命令 `searchts` 自带的要求；缺了只是抓取链退回较慢的一档 |
 
-BGE 模型首次使用会自动下载（约 400 MB），之后本地缓存。
+BGE 模型首次使用会自动下载（英文 small 分支约 127 MB；本机已有缓存时不会下载），之后本地缓存。
 
 ### 装完应该有的文件
 

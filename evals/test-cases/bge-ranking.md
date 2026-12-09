@@ -22,4 +22,4 @@
 - [ ] Papers have relevance_score field
 - [ ] Papers sorted by relevance_score descending
 - [ ] Top-ranked papers are more relevant to the query
-- [ ] BGE model loads correctly (**bge-base-en-v1.5**, 768 维，本地缓存，可离线加载)
+- [ ] BGE model loads correctly (**bge-small-en-v1.5**, 384 维，本地缓存，可离线加载)

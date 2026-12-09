@@ -1,5 +1,12 @@
 # literature-search
 
+## v2.2.2 要点
+
+- **BGE 排序模型换成 `BAAI/bge-small-en-v1.5`**（384 维，约 127 MB）。本机主力模型就是
+  bge-small，英文分支已有完整缓存，可离线加载；v2.0–v2.2.1 的 `bge-base` 本机从未缓存。
+- **代价**：排序质量略低于 base。BGE 打分本身只是词面相似度，排序结果仍须人工复核前若干篇。
+- **怎么改回去**：`relevance_scorer.py` 的类常量 `MODEL_EN` / `MODEL_ZH`，直接改，不走环境变量。
+
 ## v2.2.1 要点
 
 - **数据源换主**：默认 **OpenAlex**（`--source openalex`），**不用注册**就能跑；
@@ -25,11 +32,11 @@
 - **分区默认 JCR 1 区**（`--zone-basis jcr|xr` 可切中科院新锐），时间默认近 10 年。
 - **摘要非硬性**，六类必得字段（题目/DOI/作者/期刊/发表时间/关键词）缺失会在报告里列出。
 
-`literature-search` 是用于文献检索的 skill，以 **OpenAlex** 为主数据源（可切 Semantic Scholar 交叉验证）。通过内置的 BGE 模型对数据进行筛选和排序，根据用户需求返回学术文献。大模型只会接收到「检索、筛选、排序」后的最终数据，因此极大程度地节约了 token 消耗。当前版本 **v2.2.1**。`SKILL.md` 遵循 **Agent Skills** 规范，frontmatter 只有 `name` 和 `description` 两个字段，所以**文件格式本身不需要改**就能装到 DSH 以外的智能体（Agent）；要调整的是装到哪里、Key 放哪、以及一个可选的外部命令，见 [INSTALL.md 第七节](INSTALL.md#七装到-dsh-以外的-agent)。
+`literature-search` 是用于文献检索的 skill，以 **OpenAlex** 为主数据源（可切 Semantic Scholar 交叉验证）。通过内置的 BGE 模型对数据进行筛选和排序，根据用户需求返回学术文献。大模型只会接收到「检索、筛选、排序」后的最终数据，因此极大程度地节约了 token 消耗。当前版本 **v2.2.2**。`SKILL.md` 遵循 **Agent Skills** 规范，frontmatter 只有 `name` 和 `description` 两个字段，所以**文件格式本身不需要改**就能装到 DSH 以外的智能体（Agent）；要调整的是装到哪里、Key 放哪、以及一个可选的外部命令，见 [INSTALL.md 第七节](INSTALL.md#七装到-dsh-以外的-agent)。
 
 **English**
 
-`literature-search` is a literature-retrieval skill for **DeepSeek Harness (DSH)**. It searches academic literature on **OpenAlex** as its primary data source (switchable to Semantic Scholar for cross-checking), then uses a built-in BGE model to score and rank the candidates and filters them by year, record type and journal quartile, so the model only ever receives the final retrieved, filtered and ranked data. That saves a large amount of tokens. Current version: **v2.2.1**. Its `SKILL.md` follows the **Agent Skills** spec (the frontmatter carries only `name` and `description`), so the file format itself needs no change to run on hosts other than DSH. What does need adjusting is where to install it, where the API keys live, and one optional external command; see section 7 of [INSTALL.md](INSTALL.md).
+`literature-search` is a literature-retrieval skill for **DeepSeek Harness (DSH)**. It searches academic literature on **OpenAlex** as its primary data source (switchable to Semantic Scholar for cross-checking), then uses a built-in BGE model to score and rank the candidates and filters them by year, record type and journal quartile, so the model only ever receives the final retrieved, filtered and ranked data. That saves a large amount of tokens. Current version: **v2.2.2**. Its `SKILL.md` follows the **Agent Skills** spec (the frontmatter carries only `name` and `description`), so the file format itself needs no change to run on hosts other than DSH. What does need adjusting is where to install it, where the API keys live, and one optional external command; see section 7 of [INSTALL.md](INSTALL.md).
 
 ---
 
@@ -229,7 +236,7 @@ pip install requests openpyxl numpy sentence-transformers torch
 | `requests` | **必需** | 所有 HTTP 请求（S2 / Crossref / 翻译） |
 | `openpyxl` | **必需**（读表写表） | xlsx 落盘与按需读取 |
 | `numpy` | BGE 排序用 | 相似度矩阵 |
-| `sentence-transformers` + `torch` | BGE 排序用 | 加载 `BAAI/bge-base-en-v1.5` |
+| `sentence-transformers` + `torch` | BGE 排序用 | 加载 `BAAI/bge-small-en-v1.5` |
 | `psutil` | 可选 | `bge_status.py` 查看内存占用 |
 
 **缺失时的行为**：
@@ -242,7 +249,7 @@ pip install requests openpyxl numpy sentence-transformers torch
 
 ### 模型缓存
 
-BGE 用的是 `BAAI/bge-base-en-v1.5`（768 维，约 **419 MB**）。如果可以接受略低的排序质量，也可以换成更轻量的 `BAAI/bge-small-en-v1.5`（384 维）；模型名是 `relevance_scorer.py` 里的类常量 `MODEL_EN` / `MODEL_ZH`，**直接改常量即可，不走环境变量**。
+BGE 用的是 `BAAI/bge-small-en-v1.5`（384 维，约 **127 MB**，本机已有缓存，可离线加载）。模型名是 `relevance_scorer.py` 里的类常量 `MODEL_EN` / `MODEL_ZH`，**直接改常量即可，不走环境变量**；想换更强的 `BAAI/bge-base-en-v1.5`（768 维，419 MB，需联网下载）就改这两个常量。
 
 ⚠️ **首次加载实测约 100 秒**（CPU）。之后对几百条标题编码 + 排序只需**零点几秒**。
 ⚠️ **进程内无法把 torch 占的内存还给操作系统**（实测 `del` + `gc.collect()` 只还 7 MB，
@@ -594,7 +601,7 @@ literature-search/
 | 第三方包（可选） | `psutil`，仅 `bge_status.py` 用 |
 | 外部 CLI（可选） | `searchts`，仅在 `--allow-letpub` 兜底通道下使用；默认通道走 easyScholar 接口，不需要它 |
 | 数据源 | **OpenAlex**（默认，**无需注册**，无 key 有每日免费额度；免费 key 提额 10 倍）；Semantic Scholar（`--source s2`，需自备 API Key）；Crossref（备用，**必须先获用户同意**） |
-| 模型缓存 | `BAAI/bge-base-en-v1.5` 约 419 MB；首次加载约 100 秒（CPU） |
+| 模型缓存 | `BAAI/bge-small-en-v1.5` 约 127 MB（384 维）；首次加载约 15 秒（CPU，含 import 固定开销） |
 | 平台 | 在 Windows 上开发；代码有跨平台分支，但**非 Windows 平台的实测覆盖较少**，在 Linux / macOS 上遇到问题请提 issue |
 
 关于 DSH 版本：本 skill 依赖的行为（skill 发现深度、`description` 截断、frontmatter 字段集）

@@ -2,16 +2,16 @@
 """
 BGE 多关键词标题相关性排序模块 v2.0
 
-使用 **BAAI/bge-base** 模型对论文按标题相关性排序。
+使用 **BAAI/bge-small** 模型对论文按标题相关性排序。
 
-v2.0 的两处关键变更
--------------------
-1. **模型由 bge-small 换成 bge-base**，与结构化知识库（`Agent-Structured-KB`
-   的 `db.py` / `tools/reranker.py`）**使用同一套模型**：
-       - `BAAI/bge-base-en-v1.5`（英文）
-       - `BAAI/bge-base-zh-v1.5`（中文）
-   两个模型在本机 `~/.cache/huggingface/hub/` 已有缓存，**不需要重新下载**。
-   （旧版用 bge-small，与知识库不一致。）
+v2.2.2 的模型变更
+-----------------
+1. **模型由 bge-base 换回 bge-small**（384 维），与本机主力模型对齐：
+       - `BAAI/bge-small-en-v1.5`（英文，约 127 MB）
+       - `BAAI/bge-small-zh-v1.5`（中文，约 91 MB）
+   英文分支在本机 `~/.cache/huggingface/hub/` **已有完整缓存**，可离线加载；
+   中文分支论文检索不用（`lang="en"` 固定英文），未验证本地缓存。
+   （v2.0–v2.2.1 用的是 bge-base，768 维；本机从未缓存，会联网下载约 419 MB。）
 
 2. **单篇得分由「各关键词相似度之和」改为「平均」**。
    组内排序不受影响（关键词数固定时求和与求平均单调等价），
@@ -33,12 +33,13 @@ v2.0 的两处关键变更
 （那个库是中文内容，`.lklang` = `zh`），两者在**不同进程**里，内存不共享。
 
 - `lang="en"`（默认）：**永远只加载英文模型**。即使查询词里混了中文也不会
-  把中文模型拉起来 —— 对论文检索这是正确行为，也避免多占 780 MB。
+  把中文模型拉起来 —— 对论文检索这是正确行为，也避免多占一份内存。
 - 模型一旦加载就一直留在本进程内（**整个检索任务期间持续激活**，不重复加载）。
 - ⚠️ **`unload()` 只释放 Python 引用，内存实测不会归还给操作系统。**
   真正可靠的释放方式是**让进程退出**。详见 `search_pipeline.py` 的实测数据。
 
-实测（`bge-base-en-v1.5`，Windows / CPU，2026-09-13）：
+实测（`bge-base-en-v1.5`，Windows / CPU，2026-09-13；下表是 768 维 base 分支的数字，
+`bge-small` 只影响"再加载模型"那一行，`import torch` 部分是同一笔固定开销）：
 
 | 状态 | 进程内存 |
 |---|---|
@@ -51,6 +52,19 @@ v2.0 的两处关键变更
 
 **所以：不要在长驻进程里反复加载/卸载 BGE 来"省内存"。**
 应当让 BGE 工作发生在一个短命进程里，用完即退（见 `search_pipeline.py`）。
+
+换成 `bge-small` 后的复测（2026-12-09，py313 / torch 2.13 CUDA 版 / CPU / 强制离线）：
+
+| 项 | 实测 |
+|---|---|
+| `import torch` | 3.6 s |
+| `import sentence_transformers` | 10.9 s |
+| 模型本身加载 | **0.7 s**（384 维） |
+| 编码 2 句 | 0.48 s |
+| 进程内存 | 1199 MB |
+
+**可见换 small 省下的主要是"下载 419 MB"和"模型加载那几秒"；
+进程内存的大头始终是 torch 本身（CUDA 版），换小模型不会让它明显变小。**
 
 依赖：
     pip install sentence-transformers torch numpy
@@ -131,9 +145,9 @@ STOP_WORDS = {
 class RelevanceScorer:
     """BGE 多关键词标题相关性排序器"""
 
-    # 模型名称 —— 与结构化知识库（Agent-Structured-KB）保持一致，本机已有缓存
-    MODEL_EN = "BAAI/bge-base-en-v1.5"
-    MODEL_ZH = "BAAI/bge-base-zh-v1.5"
+    # 模型名称 —— 本机主力模型是 bge-small（英文分支已有本地缓存，可离线加载）
+    MODEL_EN = "BAAI/bge-small-en-v1.5"
+    MODEL_ZH = "BAAI/bge-small-zh-v1.5"
 
     def __init__(self, model_name: Optional[str] = None, lang: str = "en"):
         """
@@ -143,7 +157,7 @@ class RelevanceScorer:
             model_name: 直接指定模型名；一旦给出就完全忽略 lang
             lang: `"en"`（默认）| `"zh"` | `"auto"`
                   **论文检索场景必须固定 `"en"`** —— 检索的都是英文文献，
-                  并且要避免中英混排的查询词把中文模型也拉起来（多占 780 MB）。
+                  并且要避免中英混排的查询词把中文模型也拉起来（多占一份内存）。
                   `"auto"` 才按查询字符比例自动判断（旧行为，不推荐）。
         """
         self.model = None

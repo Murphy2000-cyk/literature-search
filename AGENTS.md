@@ -196,7 +196,7 @@ Phase 2 允许用户**直接报论文标题**，用 `find_paper_id_by_title()` �
 | `paper_details.py` | Phase 2：按 paper_id/标题批量取详情并翻译 |
 | `translator.py` | DeepSeek Flash 批量翻译（标题 30 条/批、摘要 5 条/批，关闭推理链）。无推理链、纯翻译，速度快，学术术语处理良好 |
 | `journal_quartile.py` | 分区查询。easyScholar 主通道，同时返回新锐、中科院升级版/基础版、JCR 多套分区，**默认按 JCR 1 区筛**（`--zone-basis`）。LetPub 仅作兜底且需用户同意。详见 §0 |
-| `relevance_scorer.py` | BGE 相关性排序（**`bge-base`，与结构化知识库同一套模型**；主用 `rank_topic()` 单句主题打分，`rank_groups()` 保留兼容；**`lang="en"` 固定英文分支**） |
+| `relevance_scorer.py` | BGE 相关性排序（**`bge-small`，384 维，本机主力模型**；主用 `rank_topic()` 单句主题打分，`rank_groups()` 保留兼容；**`lang="en"` 固定英文分支**） |
 | `bge_status.py` | **查看本机 BGE 占用**：谁在跑、中文/英文分支、各占多少内存；含"怎么单独关掉英文侧"的操作说明 |
 | `crossref_fallback.py` | **备用数据源**：仅在用户同意后使用（带门禁）；只覆盖有 DOI 文献 |
 | `evals/test_ratelimit.py` | 失败重试策略自测（请求次数、密钥携带、无匿名降级） |
@@ -772,7 +772,7 @@ python search_pipeline.py --out <目录> --topic "<主题>" --no-bge "q1" "q2" "
    （那反而会把内存一直占着）。
 
 另外：论文检索**固定用英文分支**（`lang="en"`）。实测即使查询词是**纯中文**，
-也只加载 `bge-base-en-v1.5`，不会把 780 MB 的中文分支拉起来。
+也只加载 `bge-small-en-v1.5`，不会把中文分支的模型拉起来。
 
 **⚠️ 澄清：「关掉 torch」不影响别的程序（2026-09-13 实测）**
 
@@ -813,9 +813,11 @@ python search_pipeline.py --out <目录> --topic "<主题>" --no-bge "q1" "q2" "
 再取前 200，**查询 3–6 的结果会全部被丢弃**，连它们各自排第 1 的论文都进不了表。
 候选池建到 600 也白建。BGE 全局排序从根上避免了这个问题。
 
-**成本预期**：BGE 首次加载 **约 100 秒**（CPU，`bge-base`）；
+**成本预期**：BGE 首次加载 **约 15 秒**（CPU，2026-12-09 用 `bge-small` 实测：
+import torch 3.6 s + import sentence-transformers 10.9 s + 模型本身 0.7 s。
+`bge-base` 历史实测约 100 秒，那次的主要耗时也在 import，换 small 后省得更多）；
 之后对几百条标题编码 + 排序只需**零点几秒**。知识库那个常驻服务里的模型在它自己的进程内，
-**跨进程用不了**，所以每次新开进程都要重付这 100 秒。
+**跨进程用不了**，所以每次新开进程都要重付这笔加载时间。
 
 **表结构**：标准列在前（序号/PaperID/DOI/标题/中文标题/作者/年份/期刊/分区/引用数/BGE分数/
 是否期刊/是否会议/是否预印本/PDF链接/摘要/中文摘要/选中），来源特有的字段自动追加在后

@@ -3,6 +3,33 @@
 本项目的版本号描述**检索行为与产出格式的变化**。每条都附了当初的实测依据 ——
 这个 skill 的绝大多数设计取舍来自实测踩坑，而不是先验推理。
 
+## v2.2.2
+
+**BGE 排序模型由 `bge-base-*` 换成 `bge-small-*`（768 维 → 384 维）。**
+
+### 变更
+
+- `relevance_scorer.py` 类常量改为
+  `MODEL_EN = "BAAI/bge-small-en-v1.5"`、`MODEL_ZH = "BAAI/bge-small-zh-v1.5"`。
+- 动因：本机主力模型是 bge-small，英文分支在 `~/.cache/huggingface/hub/` 已有完整缓存
+  （快照 `5c38ec7`，约 127 MB）；而 v2.0–v2.2.1 用的 `bge-base-en-v1.5` 本机**没有任何缓存**，
+  实际运行会联网下载约 419 MB。换回 small 后既不下载、内存也更省。
+- 排序算法一行未改（仍是 `rank_topic()` 单句主题描述，标题 0.6 + 关键词 0.4），
+  只换编码模型，因此**分数绝对值不可与 v2.2.1 的结果直接比较**。
+
+### 影响与边界
+
+- **排序质量**：bge-small 的语义分辨力弱于 bge-base，同一批候选的名次可能小幅变化。
+  BGE 打分本来就是词面相似度（见 AGENTS.md §3.5.4.2），结论仍须人工复核。
+- **已复测**（2026-12-09，py313 / torch 2.13 / CPU）：`HF_HUB_OFFLINE=1` 强制离线加载成功，
+  384 维，`import torch` 3.6 s + `import sentence-transformers` 10.9 s + 模型 0.7 s ≈ **15 秒**，
+  编码 2 句 0.48 s，进程内存约 1199 MB（大头仍是 torch 本身，CUDA 版）。
+- **未复测**：没有端到端重跑检索，也没有重新标定"多少分算相关"的阈值；
+  历史实测记录（`references/实测记录.md`、AGENTS.md v1.8.0/v1.9.0 条目）中的
+  768 维、419 MB、约 100 秒等数字都是 **base 分支**的，保留不改，勿当作 small 的实测值。
+- **中文分支**：`MODEL_ZH` 一并改成 small-zh 以保持一致，但 `lang="en"` 是论文检索的固定取值，
+  该分支实际不会被加载。
+
 ## v2.2.1
 
 **数据源换主：OpenAlex 成为默认，Semantic Scholar 降为交叉验证与备用。**

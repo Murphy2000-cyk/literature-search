@@ -5,7 +5,7 @@ description: 学术文献检索（主源 OpenAlex，可切 Semantic Scholar 做�
 
 # 文献检索 Skill
 
-**版本 v2.2.1** · 遵循 Agent Skills 规范 · 所用智能体（Agent）不是 DSH 时见 `INSTALL.md` 第七节
+**版本 v2.2.2** · 遵循 Agent Skills 规范 · 所用智能体（Agent）不是 DSH 时见 `INSTALL.md` 第七节
 
 **详细说明见同目录 `AGENTS.md`；实测数据与历史记录见 `references/实测记录.md`；保存格式与使用示例见 `references/examples-and-details.md`。**
 
@@ -221,7 +221,7 @@ Crossref 与网页渲染两档已删除，不要再加回来。
 - **4 组关键词只用于检索**，不参与打分（旧版一词两用，是误杀与漏排的来源）
 - **摘要不参与打分**：覆盖率不稳定，且加进去对名次几乎无影响
 - 默认纯分数降序，不掺「命中轮数」。命中轮数单独成列，需要时在 Excel 里自行重排
-- 打分模型固定英文分支 `BAAI/bge-base-en-v1.5`
+- 打分模型固定英文分支 `BAAI/bge-small-en-v1.5`（384 维，约 127 MB，本机已有缓存）
 
 ## 如实汇报（最高优先级）
 
