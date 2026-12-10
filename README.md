@@ -1,5 +1,16 @@
 # literature-search
 
+## v2.2.3 要点
+
+- **新增《论文获取通道》说明**（纯文档，代码一行未改）：`references/论文获取通道.md`
+- **默认行为不变**：检索完只交付 Excel 与 PDF 链接，**一篇都不下载**
+- **触发权在用户**：只有用户明确说「把这几篇下下来」才动手，下多少由他当次需求决定，不设上限
+- **交付要求**：真要下载时，交付 PDF 文件 **+ 一份下载清单**（来源通道、版本、状态、失败原因）
+- **通道分四类**：A 零成本（OpenAlex / S2，`pdf_url` 已在代码里）· B 免费需解析（Unpaywall、
+  Europe PMC、PMC OA、arXiv、预印本站、OpenReview、PMLR、ACL、CVF、CORE、DOAJ）·
+  C 机构订阅（Elsevier、Wiley、Springer OA）· D 明确不做（盗版镜像、抓 RG、爬 Scholar）
+- **底线**：只走公开 OA 或用户自己的机构权限；订阅期刊无权限时直接说拿不到，不绕过付费墙
+
 ## v2.2.2 要点
 
 - **BGE 排序模型换成 `BAAI/bge-small-en-v1.5`**（384 维，约 127 MB）。本机主力模型就是
@@ -32,11 +43,11 @@
 - **分区默认 JCR 1 区**（`--zone-basis jcr|xr` 可切中科院新锐），时间默认近 10 年。
 - **摘要非硬性**，六类必得字段（题目/DOI/作者/期刊/发表时间/关键词）缺失会在报告里列出。
 
-`literature-search` 是用于文献检索的 skill，以 **OpenAlex** 为主数据源（可切 Semantic Scholar 交叉验证）。通过内置的 BGE 模型对数据进行筛选和排序，根据用户需求返回学术文献。大模型只会接收到「检索、筛选、排序」后的最终数据，因此极大程度地节约了 token 消耗。当前版本 **v2.2.2**。`SKILL.md` 遵循 **Agent Skills** 规范，frontmatter 只有 `name` 和 `description` 两个字段，所以**文件格式本身不需要改**就能装到 DSH 以外的智能体（Agent）；要调整的是装到哪里、Key 放哪、以及一个可选的外部命令，见 [INSTALL.md 第七节](INSTALL.md#七装到-dsh-以外的-agent)。
+`literature-search` 是用于文献检索的 skill，以 **OpenAlex** 为主数据源（可切 Semantic Scholar 交叉验证）。通过内置的 BGE 模型对数据进行筛选和排序，根据用户需求返回学术文献。大模型只会接收到「检索、筛选、排序」后的最终数据，因此极大程度地节约了 token 消耗。当前版本 **v2.2.3**。`SKILL.md` 遵循 **Agent Skills** 规范，frontmatter 只有 `name` 和 `description` 两个字段，所以**文件格式本身不需要改**就能装到 DSH 以外的智能体（Agent）；要调整的是装到哪里、Key 放哪、以及一个可选的外部命令，见 [INSTALL.md 第七节](INSTALL.md#七装到-dsh-以外的-agent)。
 
 **English**
 
-`literature-search` is a literature-retrieval skill for **DeepSeek Harness (DSH)**. It searches academic literature on **OpenAlex** as its primary data source (switchable to Semantic Scholar for cross-checking), then uses a built-in BGE model to score and rank the candidates and filters them by year, record type and journal quartile, so the model only ever receives the final retrieved, filtered and ranked data. That saves a large amount of tokens. Current version: **v2.2.2**. Its `SKILL.md` follows the **Agent Skills** spec (the frontmatter carries only `name` and `description`), so the file format itself needs no change to run on hosts other than DSH. What does need adjusting is where to install it, where the API keys live, and one optional external command; see section 7 of [INSTALL.md](INSTALL.md).
+`literature-search` is a literature-retrieval skill for **DeepSeek Harness (DSH)**. It searches academic literature on **OpenAlex** as its primary data source (switchable to Semantic Scholar for cross-checking), then uses a built-in BGE model to score and rank the candidates and filters them by year, record type and journal quartile, so the model only ever receives the final retrieved, filtered and ranked data. That saves a large amount of tokens. Current version: **v2.2.3**. Its `SKILL.md` follows the **Agent Skills** spec (the frontmatter carries only `name` and `description`), so the file format itself needs no change to run on hosts other than DSH. What does need adjusting is where to install it, where the API keys live, and one optional external command; see section 7 of [INSTALL.md](INSTALL.md).
 
 ---
 
@@ -51,7 +62,7 @@
 | [AGENTS.md](AGENTS.md) | **架构文档**。六环节设计、数据源接口、字段清单、实测依据、排错手册、归档规范 | 要改代码、查某个设计为什么这么做 |
 | [INSTALL.md](INSTALL.md) | **安装说明**。装到哪、Key 要不要申请、装到非 DSH 的 Agent 上怎么办 | 要装、要配 Key、要换机器 |
 | [CHANGELOG.md](CHANGELOG.md) | **修改日志**。每个版本改了什么、依据是哪次实测 | 想知道某行为是什么时候变的 |
-| [references/](references/) | **实测与细节档案**：`实测记录.md`、`easyscholar-api.md`、`journal-name-issues.md`、`examples-and-details.md` | 需要具体数字、接口字段陷阱、产出格式 |
+| [references/](references/) | **实测与细节档案**：`实测记录.md`、`easyscholar-api.md`、`journal-name-issues.md`、`examples-and-details.md`、`论文获取通道.md` | 需要具体数字、接口字段陷阱、产出格式；用户要求下载 PDF 时看最后一篇 |
 | [evals/](evals/) | 自测脚本与用例说明 | 改了核心逻辑要回归 |
 
 阅读顺序建议：**README → INSTALL → SKILL → AGENTS**（按「了解 → 装上 → 会用 → 改得动」递进）。
@@ -429,8 +440,8 @@ python topic_gate.py --explain "Chain-of-thought prompting elicits reasoning in 
 
 ```
 literature-search/
-├── SKILL.md                      #  234 行，主指令：六环节摘要 + 硬性规则（触发用，不含细节）
-├── AGENTS.md                     # 1116 行，架构文档：驱动模板、失败处理、排错手册、逐版本实测
+├── SKILL.md                      #  243 行，主指令：六环节摘要 + 硬性规则（触发用，不含细节）
+├── AGENTS.md                     # 1133 行，架构文档：驱动模板、失败处理、排错手册、逐版本实测
 ├── README.md / CHANGELOG.md / INSTALL.md / LICENSE / .gitignore
 ├── search_pipeline.py            #  691 行，六环节编排入口（首选调用方式，--source 切换数据源）
 ├── openalex_search.py            #  540 行，默认数据源：OpenAlex 检索、字段映射、完整性报告
@@ -450,6 +461,7 @@ literature-search/
 ├── gate_profiles.json            #  324 行，主题闸门配置（含一套结构示例）
 ├── references/
 │   ├── examples-and-details.md   #  215 行，产出格式、使用示例、速率限制、BGE 原理
+│   ├── 论文获取通道.md            #  142 行，论文 PDF 从哪些合法途径拿（可选，默认不下载）
 │   ├── 实测记录.md                #  141 行，实测数字集中存放
 │   ├── easyscholar-api.md        #   86 行，分区接口字段陷阱与调试清单
 │   └── journal-name-issues.md    #   73 行，刊名匹配不上时的规范化规则

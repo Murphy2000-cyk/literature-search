@@ -1,11 +1,11 @@
 ---
 name: literature-search
-description: 学术文献检索（主源 OpenAlex，可切 Semantic Scholar 做交叉验证）：4 轮 ≤5 词关键词、每轮 300 篇，六个环节逐级筛选（检索→去重→近N年→记录合规→期刊等级→BGE排序），每环节落一份 Excel。期刊等级走 easyScholar（默认 JCR 1 区，可切中科院新锐），Elsevier 论文可走官方 API 补摘要。OpenAlex 无需注册即可用，限速宽松、关键词与文献类型随记录自带；S2 作备用与交叉验证。当用户要"搜索文献""文献检索""找论文""查文献""查期刊分区""补摘要"，或做综述的资料收集时使用。仅适用英文文献；中文文献改用 web_search + site:cnki.net，不要用本 skill。
+description: 学术文献检索（主源 OpenAlex，可切 Semantic Scholar 做交叉验证）：4 轮 ≤5 词关键词、每轮 300 篇，六个环节逐级筛选（检索→去重→近N年→记录合规→期刊等级→BGE排序），每环节落一份 Excel。期刊等级走 easyScholar（默认 JCR 1 区，可切中科院新锐），Elsevier 论文可走官方 API 补摘要。OpenAlex 无需注册即可用，限速宽松、关键词与文献类型随记录自带；S2 作备用与交叉验证。当用户要"搜索文献""文献检索""找论文""查文献""查期刊分区""补摘要"，或已经检索完、要求"下载论文 PDF"「这篇能拿到全文吗」时使用。仅适用英文文献；中文文献改用 web_search + site:cnki.net，不要用本 skill。
 ---
 
 # 文献检索 Skill
 
-**版本 v2.2.2** · 遵循 Agent Skills 规范 · 所用智能体（Agent）不是 DSH 时见 `INSTALL.md` 第七节
+**版本 v2.2.3** · 遵循 Agent Skills 规范 · 所用智能体（Agent）不是 DSH 时见 `INSTALL.md` 第七节
 
 **详细说明见同目录 `AGENTS.md`；实测数据与历史记录见 `references/实测记录.md`；保存格式与使用示例见 `references/examples-and-details.md`。**
 
@@ -287,11 +287,25 @@ Crossref 与网页渲染两档已删除，不要再加回来。
 | 「期刊」列出现机构仓库名 | OpenAlex 把机构仓储也算作 source | 这类记录 `source.type=repository`，分区查不到会在第 5 环节自然淘汰；汇报时说明 |
 | 输出目录不符预期 | 默认 `~/literature-search-out` | 设 `LITSEARCH_OUT_DIR`，或显式传 `out_dir` |
 
+## 论文 PDF 获取（可选，默认不下载）
+
+**默认行为：检索完只交付 Excel，一篇都不下载。** 只有用户明确说「把这几篇下下来」才动手，数量由他当次需求决定，本 skill 不设上限。
+
+真要下载时：
+
+- 先看检索表里已有的 **`PDF链接`列**（OpenAlex `oa_url` / S2 `openAccessPdf`），它可能就是直链，但**也可能是落地页**——判断依据是响应头 `Content-Type: application/pdf`，不是 URL 后缀
+- 直链更准的是 OpenAlex 的 `best_oa_location.pdf_url`；不够再用 Unpaywall / Europe PMC 兜底
+- 交付必须是 **PDF 文件 + 一份下载清单**（写清来源通道、版本、状态、失败原因）
+- 底线：**只走公开 OA 或用户自己的机构权限**。订阅期刊无权限时直接说拿不到，不绕过付费墙、不用盗版镜像
+
+完整通道清单（A 零成本 / B 免费需解析 / C 机构订阅 / D 不做）、按论文类型的分流、下载操作规范与状态枚举，见 `references/论文获取通道.md`。
+
 ## 资源导航
 
 | 资源 | 何时读 |
 |---|---|
 | `AGENTS.md` | 机制细节、驱动脚本模板、排错手册、归档规范 |
+| `references/论文获取通道.md` | 用户要求下载 PDF 时：有哪些合法途径、怎么取、拿不到怎么报 |
 | `references/实测记录.md` | 需要查历史实测数据时（数字都带日期与语料说明） |
 | `references/easyscholar-api.md` | 改分区接口时的字段陷阱与调试清单 |
 | `references/journal-name-issues.md` | 刊名匹配不上时的规范化规则 |

@@ -899,6 +899,27 @@ BigData Congress                                3 篇
 **接入点**：落盘时写「疑似会议」列；`filter_papers(paper_type="journal_only")` 已把
 `is_conference_venue(venue)` 并入判据。
 
+### 3.9 论文 PDF 获取（v2.2.3 新增，**可选，默认不下载**）
+
+> 完整内容见 `references/论文获取通道.md`。本节只说明它和流水线的关系。
+
+**它不是第七个环节，不改六个环节的任何行为。** 检索交付物里**永远只有 Excel 和 PDF 链接**，
+没有文件。只有用户明确要求下载时才执行，数量由用户当次需求决定，不设上限。
+
+三条要点：
+
+1. **先用手上已有的**：检索表 `PDF链接`列（OpenAlex `oa_url` / S2 `openAccessPdf.url`）。
+   更准的直链是 OpenAlex `best_oa_location.pdf_url`；`oa_url` 可能是落地页。
+   判断是不是真 PDF 只看响应头 `Content-Type: application/pdf`，不看 URL 后缀。
+2. **兜底顺序**：OpenAlex → Unpaywall（按 DOI，10 万次/天，需带 email）→ Europe PMC（含约 6 万预印本）
+   → 会议专用站（OpenReview / PMLR / ACL / CVF）→ 机构接口（Elsevier / Wiley）。
+3. **交付 = PDF 文件 + 下载清单**。清单必含：序号、标题、DOI、来源通道、**版本（正式版/预印本）**、
+   链接、文件名、状态、失败原因。状态只能取：已下载 / 已存在 / 链接失效 / 不是PDF / 无权限 /
+   无OA链接 / 用户取消。
+
+**底线**：只走公开 OA 或用户自己的机构权限；订阅期刊无权限时直接说拿不到，
+不绕过付费墙、不用盗版镜像。批量下载会触发出版商滥用检测，机构通道务必严格串行。
+
 ## 4. 注意点
 
 ### 4.1 失败重试与上报策略（v1.4.0，硬性规则）—— S2 通道
